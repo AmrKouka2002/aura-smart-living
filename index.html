@@ -1020,7 +1020,7 @@ html[dir="rtl"] #root>section[id^="view-"] td{overflow-wrap:anywhere}
           <div>
             <div class="flex items-center gap-2">
               <h1 class="font-serif font-extrabold text-xl tracking-tight text-espresso-900">AURA Smart Living</h1>
-              <span id="build-stamp" class="text-[10px] font-mono font-bold text-espresso-700/60 align-middle">v52</span>
+              <span id="build-stamp" class="text-[10px] font-mono font-bold text-espresso-700/60 align-middle">v53</span>
               <span class="hidden sm:inline-block text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-latte-100 text-latte-600 border border-latte-300">ERP &amp; BI</span>
             </div>
             <p class="text-xs text-espresso-700/80" data-i18n="brandSubtitle">Intelligent Home Automation &amp; Financial Operations Suite</p>
@@ -9866,6 +9866,10 @@ window.__CAT_DATA=JSON.parse(document.getElementById('catalog-data').textContent
         }
         batch.forEach(function (item) {
             var raw = item[1], hit = item[2];
+            /* Keep the original so the English page can be put back exactly as it
+               was. Without this the Arabic pass overwrites the text in place and
+               the English names are gone for good. */
+            if (item[0].__arOrig === undefined) item[0].__arOrig = raw;
             var lead = raw.match(/^\s*/)[0];
             var tail = raw.match(/\s*$/)[0];
             item[0].nodeValue = lead + hit + tail;
@@ -9875,7 +9879,11 @@ window.__CAT_DATA=JSON.parse(document.getElementById('catalog-data').textContent
                 var v = el.getAttribute(a);
                 if (!v) return;
                 var hit = translate(v);
-                if (hit !== null && hit !== v) el.setAttribute(a, hit);
+                if (hit !== null && hit !== v) {
+                    el.__arOrig = el.__arOrig || {};
+                    if (el.__arOrig[a] === undefined) el.__arOrig[a] = v;
+                    el.setAttribute(a, hit);
+                }
             });
         });
         return batch.length;
@@ -9907,8 +9915,41 @@ window.__CAT_DATA=JSON.parse(document.getElementById('catalog-data').textContent
 
     var busy = false, timer = null;
 
+    /* Undo every replacement this layer made, node by node, so a page that goes
+       back to English shows its own English text again, including the catalogue
+       panes that are only rendered once and never re-rendered on a language
+       switch. */
+    function unpaintRoot(root) {
+        if (!root) return 0;
+        var n = 0;
+        var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+        var node;
+        while ((node = w.nextNode())) {
+            if (node.__arOrig !== undefined) {
+                node.nodeValue = node.__arOrig;
+                delete node.__arOrig;
+                n++;
+            }
+        }
+        ATTRS.forEach(function (a) {
+            root.querySelectorAll('[' + a + ']').forEach(function (el) {
+                if (el.__arOrig && el.__arOrig[a] !== undefined) {
+                    el.setAttribute(a, el.__arOrig[a]);
+                    delete el.__arOrig[a];
+                    n++;
+                }
+            });
+        });
+        return n;
+    }
+
+    function unpaintAll() {
+        try { unpaintRoot(document.body); } catch (e) { /* ignore */ }
+    }
+
     function paintAll() {
-        if (busy || !isArabic()) return;
+        if (busy) return;
+        if (!isArabic()) { unpaintAll(); return; }
         busy = true;
         try {
             var roots = [];
