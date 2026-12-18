@@ -978,6 +978,8 @@ html[dir="rtl"] #root>section[id^="view-"] td{overflow-wrap:anywhere}
       transition: none !important;
       animation-duration: 0s !important;
     }
+    .aa-input:disabled, .aa-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .aa-chip:disabled { opacity: .45; cursor: not-allowed; }
     #header-cart-badge{transition:background .3s ease}
 .badge-glow{box-shadow:0 0 0 0 rgba(214,168,96,.85);animation:badgeGlow 1s ease-out}
 @keyframes badgeGlow{0%{box-shadow:0 0 0 0 rgba(214,168,96,.85)}100%{box-shadow:0 0 0 16px rgba(214,168,96,0)}}
@@ -1018,7 +1020,7 @@ html[dir="rtl"] #root>section[id^="view-"] td{overflow-wrap:anywhere}
           <div>
             <div class="flex items-center gap-2">
               <h1 class="font-serif font-extrabold text-xl tracking-tight text-espresso-900">AURA Smart Living</h1>
-              <span id="build-stamp" class="text-[10px] font-mono font-bold text-espresso-700/60 align-middle">v51</span>
+              <span id="build-stamp" class="text-[10px] font-mono font-bold text-espresso-700/60 align-middle">v52</span>
               <span class="hidden sm:inline-block text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-latte-100 text-latte-600 border border-latte-300">ERP &amp; BI</span>
             </div>
             <p class="text-xs text-espresso-700/80" data-i18n="brandSubtitle">Intelligent Home Automation &amp; Financial Operations Suite</p>
@@ -5779,6 +5781,7 @@ return { askFinance, checkKey, translateAnswer, modelLabel, MODELS, AUTO };
       const isAr = state.lang === 'ar';
       document.documentElement.lang = state.lang;
       document.documentElement.dir = isAr ? 'rtl' : 'ltr';
+      try { if (window.__auraAdvisorLang) window.__auraAdvisorLang(state.lang); } catch (e) { }
 
       // Active language displayed on button!
       const usFlagSvg = `<svg class="w-4 h-3 rounded-[2px] shadow-2xs shrink-0" viewBox="0 0 24 16" xmlns="http://www.w3.org/2000/svg"><rect width="24" height="16" fill="#FFFFFF"/><rect y="0" width="24" height="1.23" fill="#B22234"/><rect y="2.46" width="24" height="1.23" fill="#B22234"/><rect y="4.92" width="24" height="1.23" fill="#B22234"/><rect y="7.38" width="24" height="1.23" fill="#B22234"/><rect y="9.84" width="24" height="1.23" fill="#B22234"/><rect y="12.3" width="24" height="1.23" fill="#B22234"/><rect y="14.76" width="24" height="1.24" fill="#B22234"/><rect width="10.5" height="8.62" fill="#3C3B6E"/></svg>`;
@@ -8477,6 +8480,7 @@ function __advisor(agent) {
             forget: 'امسح المفتاح',
             model: 'الموديل',
             noKey: 'محتاج تحط المفتاح الأول.',
+            keyMissing: 'مفيش مفتاح على الجهاز ده لسه، فالمساعد مش هيقدر يجاوب غير لما تضيف مفتاح Gemini تحت.',
             placeholder: 'اسأل عن الداشبورد، الربح، التسعير، المخزون، الموردين…',
             send: 'اسأل',
             thinking: 'بيحسب…',
@@ -8512,6 +8516,7 @@ function __advisor(agent) {
             forget: 'Remove key',
             model: 'Model',
             noKey: 'Add your key first.',
+            keyMissing: 'No key on this device yet, so the assistant cannot answer until you add a Gemini key below.',
             placeholder: 'Ask about the dashboard, profit, pricing, stock, suppliers…',
             send: 'Ask',
             thinking: 'Calculating…',
@@ -8745,6 +8750,18 @@ function __advisor(agent) {
     const hintEl = panel.querySelector('#aa-hint');
     const bodyEl = panel.querySelector('#aa-body');
 
+    /* The page owns the language. The panel follows it, at boot and on every
+       switch, so an Arabic page never opens an English assistant. */
+    window.__auraAdvisorLang = function (lang) {
+        const next = lang === 'ar' ? 'ar' : 'en';
+        if (state.lang !== next) {
+            state.lang = next;
+            store.set('aura-advisor.lang', next);
+        }
+        if (panel.classList.contains('aa-is-open')) panel.setAttribute('dir', t().dir);
+        render();
+    };
+
     function open() {
         state.open = true;
         panel.classList.add('aa-is-open');
@@ -8887,6 +8904,13 @@ function __advisor(agent) {
         clearEl.textContent = copy.clear;
         clearEl.style.display = state.messages.length ? '' : 'none';
         hintEl.textContent = copy.hint;
+        /* No key means no conversation: the box and the send button stay disabled
+           so the panel cannot look like a chat that ignores him. */
+        const hasKey = !!state.key;
+        inputEl.disabled = !hasKey;
+        sendEl.disabled = !hasKey;
+        clearEl.disabled = !hasKey;
+        inputEl.setAttribute('aria-disabled', String(!hasKey));
         renderKey();
         renderSuggest();
         renderChat();
@@ -8914,6 +8938,7 @@ function __advisor(agent) {
             return;
         }
         keyEl.innerHTML = `
+            <p class="aa-err">${esc(copy.keyMissing)}</p>
             <p class="aa-note">${esc(copy.keyNote)}</p>
             <div class="aa-row">
                 <input class="aa-input" type="password" id="aa-key-input" dir="ltr" autocomplete="off" spellcheck="false" placeholder="${esc(copy.keyPlaceholder)}">
@@ -8950,6 +8975,7 @@ function __advisor(agent) {
         if (state.messages.length) { suggestEl.innerHTML = ''; return; }
         suggestEl.innerHTML = `<div class="aa-chips">${copy.suggestions.map((question, index) => `<button type="button" class="aa-chip" data-q="${index}">${esc(question)}</button>`).join('')}</div>`;
         suggestEl.querySelectorAll('[data-q]').forEach((button) => {
+            if (!state.key) { button.disabled = true; button.setAttribute('aria-disabled', 'true'); }
             button.addEventListener('click', () => {
                 const index = Number(button.getAttribute('data-q'));
                 send(copy.suggestions[index]);
