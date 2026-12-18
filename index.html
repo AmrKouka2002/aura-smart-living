@@ -972,7 +972,13 @@ html[dir="rtl"] #root>section[id^="view-"] td{overflow-wrap:anywhere}
     background: rgb(255 253 249) !important;
   }
 }
-#header-cart-badge{transition:background .3s ease}
+/* During a language swap the page is mirrored in one frame; element transitions
+   would animate that mirroring piece by piece, which is the janky part. */
+    html.lang-switching *, html.lang-switching *::before, html.lang-switching *::after {
+      transition: none !important;
+      animation-duration: 0s !important;
+    }
+    #header-cart-badge{transition:background .3s ease}
 .badge-glow{box-shadow:0 0 0 0 rgba(214,168,96,.85);animation:badgeGlow 1s ease-out}
 @keyframes badgeGlow{0%{box-shadow:0 0 0 0 rgba(214,168,96,.85)}100%{box-shadow:0 0 0 16px rgba(214,168,96,0)}}
 .add-ripple{position:absolute;border-radius:999px;background:rgba(214,168,96,.35);transform:scale(0);animation:ripple .6s ease-out forwards;pointer-events:none}
@@ -1012,7 +1018,7 @@ html[dir="rtl"] #root>section[id^="view-"] td{overflow-wrap:anywhere}
           <div>
             <div class="flex items-center gap-2">
               <h1 class="font-serif font-extrabold text-xl tracking-tight text-espresso-900">AURA Smart Living</h1>
-              <span id="build-stamp" class="text-[10px] font-mono font-bold text-espresso-700/60 align-middle">v49</span>
+              <span id="build-stamp" class="text-[10px] font-mono font-bold text-espresso-700/60 align-middle">v51</span>
               <span class="hidden sm:inline-block text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-latte-100 text-latte-600 border border-latte-300">ERP &amp; BI</span>
             </div>
             <p class="text-xs text-espresso-700/80" data-i18n="brandSubtitle">Intelligent Home Automation &amp; Financial Operations Suite</p>
@@ -5718,11 +5724,55 @@ return { askFinance, checkKey, translateAnswer, modelLabel, MODELS, AUTO };
       }
     });
 
+    /* One constant to turn the cross-fade off if he would rather have the swap
+       with no transition at all. */
+    const LANG_CROSSFADE = true;
+    let __langToken = 0;
+
     function setLanguage(lang) {
-      state.lang = lang;
-      saveState();
-      applyLanguage();
-      showToast(lang === 'ar' ? 'تم التبديل إلى اللغة العربية (من اليمين لليسار)' : 'Switched to English (LTR)');
+      if (lang === state.lang && !document.documentElement.classList.contains('lang-switching')) return;
+
+      /* Every tap takes a new token; an older fade that lands late sees a token
+         mismatch and leaves the language alone, so a fast double tap ends on the
+         language of the last tap instead of whichever animation finished last. */
+      const token = ++__langToken;
+
+      const swap = () => {
+        if (token !== __langToken) return;
+        state.lang = lang;
+        saveState();
+        applyLanguage();
+      };
+
+      /* A language change mirrors the whole page at once: every control jumps to
+         the other side in a single frame, which reads as a glitch. There is no
+         animation to remove here, there is one to add around the swap: the app
+         fades out fast, the direction and every label change while it is dark,
+         and it fades back. No slide, no bounce, nothing else moving. */
+      const root = document.querySelector('.aura-app') || document.body;
+      const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (!LANG_CROSSFADE || reduce || !root || typeof root.animate !== 'function') { swap(); return; }
+
+      document.documentElement.classList.add('lang-switching');
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        document.documentElement.classList.remove('lang-switching');
+      };
+      try {
+        const out = root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-out', fill: 'forwards' });
+        out.onfinish = () => {
+          if (token !== __langToken) { finish(); return; }
+          swap();
+          const back = root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-in', fill: 'forwards' });
+          back.onfinish = () => { finish(); try { out.cancel(); back.cancel(); } catch (e) { } };
+        };
+        setTimeout(() => { if (!done) { try { out.cancel(); } catch (e) { } finish(); } }, 900);
+      } catch (e) {
+        finish();
+        swap();
+      }
     }
 
     function applyLanguage() {
